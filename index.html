@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>A350 CCQ 模拟机操作支持工具 - 优化版</title>
+    
+    <!-- iOS Web App 专属配置 -->
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="A350 EBT">
+    <meta name="format-detection" content="telephone=no">
+
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- React & ReactDOM CDN -->
+    <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <!-- Babel for JSX Compilation -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&display=swap');
+        body { 
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; 
+            /* 防止 iOS 回弹效果影响沉浸感 */
+            overscroll-behavior-y: none;
+        }
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: #0f172a; }
+        ::-webkit-scrollbar-thumb { background: #475569; border-radius: 10px; }
+        
+        /* 针对大屏幕手机微调列表间距 */
+        .failure-item li { margin-bottom: 0.5rem; }
+    </style>
+</head>
+<body class="bg-slate-950 text-slate-100 h-screen w-screen overflow-hidden">
+    <div id="root" class="h-full w-full"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect } = React;
+
+        // 图标组件适配器
+        const Icon = ({ name, color = "currentColor", size = 28, className = "" }) => {
+            useEffect(() => {
+                if (window.lucide) {
+                    window.lucide.createIcons();
+                }
+            }, [name]);
+            return <i data-lucide={name} className={className} style={{ width: size, height: size, color: color }}></i>;
+        };
+
+        const App = () => {
+            const [activeTab, setActiveTab] = useState('timeline'); // 默认显示时间轴以便查看效果
+
+            const flightData = {
+                course: "A320 / A340 TO A350 CCQ",
+                session: "APT 2",
+                pf: "Trainee 2",
+                issueDate: "08 Jun 2023",
+                weights: {
+                    zfw: "192 T / 423 klbs",
+                    fuel: "76 T / 168 klbs",
+                    gw: "268.00 T / 591 klbs",
+                    zfwcg: "30.0 %"
+                },
+                initPos: { apt: "LFBO", rwy: "32R", alt: "FL100" },
+                weather: "LFBO 27010KT 9999 FEW038 25/15 Q1025",
+                performance: { packs: "OFF", antiIce: "OFF", ci: "90", thrust: "F34", flaps: "2" },
+                route: "LACQUxB LACQU DCT AGN AGNxT VIA AGENO",
+                dist: "124 nm",
+                crzFl: "120"
+            };
+
+            const sequences = [
+                {
+                    time: "01:55",
+                    duration: "00:05",
+                    id: "10",
+                    title: "机组进场准备 (INSTALL)",
+                    status: { hud: 'red', fpv: 'grey', ap: 'grey', fd: 'grey', athr: 'grey' },
+                    items: ["性能准备 → TRI 引导", "驾驶舱准备 → TRI 引导", "FMS 准备 → TRI 引导", "保存飞行计划 (Save F-PLN)"]
+                },
+                {
+                    time: "02:00",
+                    duration: "00:25",
+                    id: "11",
+                    title: "巡航 ECAM 研究 (STUDY)",
+                    status: { hud: 'red', fpv: 'grey', ap: 'grey', fd: 'grey', athr: 'grey' },
+                    notes: ["集中精力处理 ECAM，忽略导航", "故障完成后恢复系统"],
+                    failures: [
+                        { name: "F/CTL R ELEVATOR FAULT", actions: ["插入 ATA 27C 故障", "FMS 数据页插入 FPF", "查询 FCOM 性能表"] },
+                        { name: "CAB PRESS AUTO CTL FAULT", actions: ["插入 ATA 21B 故障", "执行延迟程序 (Deferred Proc)"] }
+                    ]
+                },
+                {
+                    time: "02:25",
+                    duration: "00:25",
+                    id: "12",
+                    title: "FMS 故障研究 (FMS STUDY)",
+                    status: { hud: 'red', fpv: 'grey', ap: 'grey', fd: 'grey', athr: 'grey' },
+                    items: ["AUTO FLT FMS 1+2 FAULT 逻辑", "ND 备用轨迹显示", "RMP 上的 RAD NAV 切换", "计算机重置程序"]
+                }
+            ];
+
+            const getColorClass = (status) => {
+                if (status === 'red') return 'bg-red-600 text-white border-red-400';
+                if (status === 'green') return 'bg-emerald-600 text-white border-emerald-400';
+                return 'bg-slate-800 text-slate-400 border-slate-700';
+            };
+
+            return (
+                <div className="flex flex-col h-full overflow-hidden safe-area-inset">
+                    {/* Header - 导航图标移至此处，防止误触 */}
+                    <header className="bg-slate-900 border-b border-slate-800 p-4 px-6 pt-safe-top flex justify-between items-center shrink-0 shadow-2xl">
+                        <div className="flex items-center gap-3">
+                            <Icon name="plane" color="#60a5fa" size={32} />
+                            <div>
+                                <h1 className="text-xl font-extrabold text-white leading-tight">{flightData.course}</h1>
+                                <p className="text-[10px] text-slate-500 font-bold uppercase tracking-widest leading-none">
+                                    {flightData.session} · PF: {flightData.pf}
+                                </p>
+                            </div>
+                        </div>
+                        
+                        {/* 顶栏导航按钮 - 增大尺寸且固定位置 */}
+                        <div className="flex items-center gap-2">
+                            <button onClick={() => setActiveTab('briefing')} className={`p-3 rounded-xl transition-all ${activeTab === 'briefing' ? 'bg-blue-600 text-white shadow-lg' : 'text-slate-400 bg-slate-800 hover:bg-slate-700'}`}>
+                                <Icon name="clipboard-list" size={24} />
+                            </button>
+                            <button onClick={() => setActiveTab('timeline')} className={`p-3 rounded-xl transition-all ${activeTab === 'timeline' ? 'bg-blue-600 text-white shadow-lg' : 'text-slate-400 bg-slate-800 hover:bg-slate-700'}`}>
+                                <Icon name="clock" size={24} />
+                            </button>
+                            <button onClick={() => setActiveTab('ebt')} className={`p-3 rounded-xl transition-all ${activeTab === 'ebt' ? 'bg-blue-600 text-white shadow-lg' : 'text-slate-400 bg-slate-800 hover:bg-slate-700'}`}>
+                                <Icon name="activity" size={24} />
+                            </button>
+                        </div>
+                    </header>
+
+                    <div className="flex flex-1 overflow-hidden">
+                        {/* Content Area */}
+                        <main className="flex-1 overflow-y-auto p-4 md:p-8 space-y-6 pb-safe-bottom">
+                            {activeTab === 'briefing' && (
+                                <div className="max-w-4xl mx-auto space-y-6">
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                                        <div className="bg-slate-900 p-6 rounded-3xl border border-slate-800 shadow-xl">
+                                            <div className="flex items-center gap-2 mb-4 text-blue-400 border-b border-slate-800 pb-3">
+                                                <Icon name="scale" size={20} />
+                                                <h2 className="font-black uppercase text-[10px] tracking-widest uppercase">Weights & CG</h2>
+                                            </div>
+                                            <div className="grid grid-cols-2 gap-y-4 gap-x-6">
+                                                <div><p className="text-[10px] text-slate-500 font-bold uppercase mb-1">ZFW</p><p className="text-lg font-mono font-bold text-white">{flightData.weights.zfw}</p></div>
+                                                <div><p className="text-[10px] text-slate-500 font-bold uppercase mb-1">Fuel</p><p className="text-lg font-mono font-bold text-white">{flightData.weights.fuel}</p></div>
+                                                <div><p className="text-[10px] text-slate-500 font-bold uppercase mb-1">GW</p><p className="text-lg font-mono font-bold text-white">{flightData.weights.gw}</p></div>
+                                                <div><p className="text-[10px] text-slate-500 font-bold uppercase mb-1">ZFWCG</p><p className="text-lg font-mono font-bold text-white">{flightData.weights.zfwcg}</p></div>
+                                            </div>
+                                        </div>
+                                        <div className="bg-slate-900 p-6 rounded-3xl border border-slate-800 shadow-xl">
+                                            <div className="flex items-center gap-2 mb-4 text-emerald-400 border-b border-slate-800 pb-3">
+                                                <Icon name="wind" size={20} />
+                                                <h2 className="font-black uppercase text-[10px] tracking-widest uppercase">Wx & Perf</h2>
+                                            </div>
+                                            <p className="bg-slate-950 p-3 rounded-xl text-sm font-mono mb-4 text-emerald-400 border border-emerald-900/30 text-center font-bold">
+                                                {flightData.weather}
+                                            </p>
+                                            <div className="grid grid-cols-3 gap-2 text-center">
+                                                <div className="bg-slate-800 p-2 rounded-xl"><p className="text-[8px] text-slate-500 font-bold uppercase mb-1">Packs</p><p className="text-sm font-black text-white">{flightData.performance.packs}</p></div>
+                                                <div className="bg-slate-800 p-2 rounded-xl"><p className="text-[8px] text-slate-500 font-bold uppercase mb-1">A-Ice</p><p className="text-sm font-black text-white">{flightData.performance.antiIce}</p></div>
+                                                <div className="bg-slate-800 p-2 rounded-xl"><p className="text-[8px] text-slate-500 font-bold uppercase mb-1">Flaps</p><p className="text-sm font-black text-white">{flightData.performance.flaps}</p></div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <div className="bg-slate-900 p-6 rounded-3xl border border-slate-800">
+                                        <div className="flex items-center gap-2 mb-3 text-amber-500 border-b border-slate-800 pb-2 text-[10px] font-black uppercase tracking-widest">F-PLN Summary</div>
+                                        <p className="text-base font-mono text-slate-200 leading-tight mb-4 bg-slate-950 p-4 rounded-xl border border-slate-800">{flightData.route}</p>
+                                        <div className="flex justify-between text-[10px] font-black text-slate-500 uppercase px-2 tracking-widest">
+                                           <span>{flightData.dist} NM</span>
+                                           <span>FL {flightData.crzFl}</span>
+                                           <span>{flightData.initPos.apt}/{flightData.initPos.rwy}</span>
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+
+                            {activeTab === 'timeline' && (
+                                <div className="max-w-5xl mx-auto space-y-4 pb-20">
+                                    {sequences.map((seq, idx) => (
+                                        <div key={idx} className="bg-slate-900/80 rounded-[1.5rem] border border-slate-800 overflow-hidden shadow-xl backdrop-blur-sm">
+                                            {/* 响应式 Grid：即使在 iPhone 上也将时间和内容并列 */}
+                                            <div className="grid grid-cols-[85px_1fr] md:grid-cols-[120px_1fr] min-h-[140px]">
+                                                {/* 时间栏 - 宽度固定，保持科目同步可见 */}
+                                                <div className="bg-slate-900/50 p-3 md:p-6 border-r border-slate-800 flex flex-col justify-start items-center text-center">
+                                                    <div className="mb-2">
+                                                        <span className="text-[9px] font-black text-blue-500 uppercase tracking-tighter">SEQ {seq.id}</span>
+                                                        <div className="text-2xl md:text-4xl font-black text-white leading-none mt-1">{seq.time}</div>
+                                                        <div className="text-[10px] font-bold text-slate-500 mt-2 uppercase tracking-tighter italic">
+                                                            {seq.duration}M
+                                                        </div>
+                                                    </div>
+                                                    
+                                                    {/* 缩小化的 HUD 状态框格 */}
+                                                    <div className="w-full space-y-1 mt-auto">
+                                                        {Object.entries(seq.status).map(([key, value]) => (
+                                                            <div key={key} className={`px-1 py-0.5 rounded text-[8px] font-black text-center uppercase border shadow-sm ${getColorClass(value)}`}>
+                                                                {key === 'athr' ? 'A/THR' : key}
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                </div>
+
+                                                {/* 内容栏 - 与时间并列 */}
+                                                <div className="p-4 md:p-6 flex-1 bg-slate-900/20">
+                                                    <h3 className="text-lg md:text-xl font-black text-white mb-3 border-l-4 border-blue-600 pl-3 leading-tight uppercase tracking-tight">
+                                                        {seq.title}
+                                                    </h3>
+                                                    
+                                                    {seq.failures && (
+                                                        <div className="space-y-3 mb-4">
+                                                            {seq.failures.map((f, i) => (
+                                                                <div key={i} className="bg-slate-950 p-4 rounded-xl border border-slate-800 border-l-[6px] border-l-orange-500/70 shadow-inner">
+                                                                    <div className="flex items-center gap-2 text-orange-400 font-black mb-2 text-sm uppercase">
+                                                                        <Icon name="alert-triangle" size={16} />{f.name}
+                                                                    </div>
+                                                                    <ul className="text-xs text-slate-400 space-y-1 ml-1 failure-item">
+                                                                        {f.actions.map((act, j) => <li key={j} className="flex gap-2"><span>▶</span>{act}</li>)}
+                                                                    </ul>
+                                                                </div>
+                                                            ))}
+                                                        </div>
+                                                    )}
+                                                    
+                                                    {seq.items && (
+                                                        <ul className="space-y-2">
+                                                            {seq.items.map((item, i) => (
+                                                                <li key={i} className="flex gap-2 text-xs text-slate-200 items-start font-medium leading-snug">
+                                                                    <Icon name="check-circle-2" size={14} className="mt-0.5 text-emerald-500 shrink-0" />
+                                                                    {item}
+                                                                </li>
+                                                            ))}
+                                                        </ul>
+                                                    )}
+                                                    
+                                                    {seq.notes && (
+                                                        <div className="mt-3 p-2 bg-slate-950/50 rounded-lg text-[10px] text-slate-500 italic flex items-start gap-1">
+                                                            <Icon name="info" size={12} className="shrink-0 mt-0.5" />
+                                                            <span>{seq.notes.join(" · ")}</span>
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+
+                            {activeTab === 'ebt' && (
+                                <div className="max-w-4xl mx-auto bg-slate-900 p-8 rounded-[2rem] border border-slate-800 shadow-2xl">
+                                    <h2 className="text-2xl font-black mb-6 flex items-center gap-3 text-blue-400 border-b border-slate-800 pb-4 uppercase tracking-tighter italic">
+                                        <Icon name="activity" size={24} /> EBT Competency
+                                    </h2>
+                                    <div className="space-y-6 text-base text-slate-200 leading-relaxed font-medium">
+                                        <div className="bg-slate-950 p-6 rounded-2xl border border-slate-800 border-l-[8px] border-l-blue-600 shadow-xl">
+                                            <h4 className="font-black text-white mb-2 uppercase text-[10px] tracking-[0.2em] flex items-center gap-2">
+                                                <span className="w-1.5 h-1.5 bg-blue-500 rounded-full"></span> 程序应用 (PRO)
+                                            </h4>
+                                            在处理 CAB PRESS AUTO CTL FAULT 时，重点评估对 STATUS 页面中延迟程序的识别与执行时机。
+                                        </div>
+                                        <div className="bg-slate-950 p-6 rounded-2xl border border-slate-800 border-l-[8px] border-l-emerald-600 shadow-xl">
+                                            <h4 className="font-black text-white mb-2 uppercase text-[10px] tracking-[0.2em] flex items-center gap-2">
+                                                <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full"></span> 知识应用 (KNO)
+                                            </h4>
+                                            评估对 FPF (Fuel Penalty Factor) 插入 FMS 的操作熟练度及对相关逻辑的理解。
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+                        </main>
+                    </div>
+
+                    <footer className="bg-slate-950 border-t border-slate-900 px-6 py-3 flex justify-between text-[10px] font-black text-slate-700 uppercase tracking-[0.3em] shrink-0 pb-safe-bottom">
+                        <div>A350 SIM SUPPORT</div>
+                        <div>TRI EDITION</div>
+                    </footer>
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
